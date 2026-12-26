@@ -1,0 +1,42 @@
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Model weights
+models_weights/
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables and secrets
+.env
+.env.*
+
+
+# Generated outputs
+outputs/
+output/
+results/
+*.zip
+
+# Uploaded and test images
+uploads/
+test_input.jpg
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+
+# Streamlit cache
+.streamlit/secrets.toml
