@@ -1,3 +1,6 @@
+
+![alt text](demo.gif)
+
 # Layered Representations from a Single Image
 
 An end-to-end computer vision application that decomposes a single RGB image into multiple meaningful, transparent RGBA layers. The layers represent individual objects and semantic scene regions and are ordered from near to far using monocular depth estimation.
