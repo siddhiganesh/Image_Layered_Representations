@@ -14,17 +14,15 @@ import base64
 from pipeline.main_pipeline import MainPipeline
 from config import get_output_dir
 
-
 # --------------------------------------------------
 # PAGE CONFIGURATION
 # --------------------------------------------------
 
 st.set_page_config(
     page_title="Layered Representations",
-    page_icon="🖼️",
+    page_icon="🖼",
     layout="wide"
 )
-
 
 # --------------------------------------------------
 # PATHS
@@ -37,7 +35,6 @@ EXAMPLE_DIR = BASE_DIR / "examples"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 EXAMPLE_DIR.mkdir(parents=True, exist_ok=True)
 
-
 # --------------------------------------------------
 # EXAMPLE IMAGES
 # --------------------------------------------------
@@ -48,7 +45,6 @@ EXAMPLES = [
     {"name": "Park", "file": "park.jpg"},
     {"name": "City Road", "file": "city_road.jpg"}
 ]
-
 
 # --------------------------------------------------
 # CUSTOM STYLING
@@ -77,7 +73,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-
 # --------------------------------------------------
 # HELPER: EXAMPLE IMAGE
 # --------------------------------------------------
@@ -85,7 +80,6 @@ st.markdown("""
 def get_example_path(filename):
     path = EXAMPLE_DIR / filename
     return path if path.exists() else None
-
 
 # --------------------------------------------------
 # HELPER: GENERATED LAYERS
@@ -115,7 +109,6 @@ def get_generated_layers(output_dir):
     image_files.sort(key=sort_key)
     return image_files
 
-
 # --------------------------------------------------
 # HELPER: STDOUT TEE FOR PIPELINE LOGS
 # --------------------------------------------------
@@ -138,7 +131,6 @@ class _TeeStream(io.TextIOBase):
             self.primary.flush()
         except Exception:
             pass
-
 
 # --------------------------------------------------
 # HELPER: PARSE DEPTHS FROM LOG & CACHE
@@ -170,14 +162,12 @@ def parse_depths_from_log(log_text):
 
     return {"ranks": ranks, "by_name": by_name}
 
-
 def save_depths_cache(output_dir, parsed_depths):
     cache_path = Path(output_dir) / "depths.json"
     try:
         cache_path.write_text(json.dumps(parsed_depths, indent=2), encoding="utf-8")
     except Exception:
         pass
-
 
 def get_layer_metadata(output_dir, log_text=""):
     output_path = Path(output_dir)
@@ -241,7 +231,6 @@ def get_layer_metadata(output_dir, log_text=""):
     parsed = parse_depths_from_log(log_text)
     return {"source": "log", "data": parsed}
 
-
 # --------------------------------------------------
 # HELPER: LAYER NAME AND DEPTH
 # --------------------------------------------------
@@ -279,7 +268,6 @@ def get_layer_info(layer_path, metadata):
 
     return name, None, False
 
-
 # --------------------------------------------------
 # HELPER: CONVERT IMAGE TO BASE64
 # --------------------------------------------------
@@ -289,7 +277,6 @@ def image_to_base64(image_path):
         encoded = base64.b64encode(file.read()).decode("utf-8")
     return "data:image/png;base64," + encoded
 
-
 # --------------------------------------------------
 # HELPER: ORIGINAL IMAGE ASPECT RATIO
 # --------------------------------------------------
@@ -297,7 +284,6 @@ def image_to_base64(image_path):
 def get_image_aspect_ratio(image_path):
     with Image.open(image_path) as img:
         return img.width / img.height
-
 
 # --------------------------------------------------
 # HELPER: BUILD LAYER PAYLOADS
@@ -324,7 +310,6 @@ def build_layers_payload(layer_files, metadata):
         })
 
     return layers
-
 
 # --------------------------------------------------
 # SHARED THEME SYNC SCRIPT
@@ -393,7 +378,6 @@ try {
 window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', syncStreamlitTheme);
 </script>
 """
-
 
 # --------------------------------------------------
 # SHARED MODAL HELPER (PARENT FIRST, LOCAL FALLBACK)
@@ -474,7 +458,6 @@ function openLayerZoomModal(imageSrc, titleText) {
 }
 </script>
 """
-
 
 # --------------------------------------------------
 # SLIDER VIEWER (SAME ROW AS ORIGINAL IMAGE)
@@ -805,7 +788,6 @@ def inject_parent_modal_listener():
 """
     st.iframe(bridge_html, height=1, width="stretch", tab_index=0)
 
-
 # --------------------------------------------------
 # MAIN APPLICATION
 # --------------------------------------------------
@@ -815,13 +797,36 @@ def display_layers_grid_table(layers, aspect_ratio):
         st.warning("No generated layers are available.")
         return
 
-    layers_json = json.dumps(layers).replace("</", "<\\/")
     gallery_width = 1400
     gallery_columns = 5
     thumbnail_width = (gallery_width - (gallery_columns * 24)) / gallery_columns
     thumbnail_height = thumbnail_width / aspect_ratio
     gallery_rows = (len(layers) + gallery_columns - 1) // gallery_columns
     iframe_height = int(gallery_rows * (thumbnail_height + 95) + 40)
+
+    with st.container(key="layers_grid_spinner_wrap"):
+        st.markdown(
+            "<style>"
+            "@keyframes layers-grid-spin{to{transform:rotate(360deg);}}"
+            "@keyframes layers-grid-spinner-fallback{to{opacity:0;visibility:hidden;}}"
+            ".st-key-layers_grid_spinner_wrap{position:relative;z-index:10;pointer-events:none;}"
+            f".st-key-layers_grid_frame{{margin-top:-{iframe_height + 16}px;position:relative;z-index:1;}}"
+            "</style>"
+            f'<div id="layersGridSpinner" style="width:100%;height:{iframe_height}px;'
+            "display:flex;flex-direction:column;gap:10px;justify-content:flex-start;align-items:center;"
+            "background:#14181f;color:#ffffff;border-radius:10px;box-sizing:border-box;"
+            "padding-top:110px;pointer-events:none;font-family:Arial,sans-serif;"
+            'animation:layers-grid-spinner-fallback 0.3s ease 12s forwards;">'
+            '<div style="width:34px;height:34px;border:3px solid rgba(255,255,255,0.24);'
+            "border-top-color:#3185F5;border-radius:50%;"
+            'animation:layers-grid-spin 0.8s linear infinite;"></div>'
+            '<div style="font-size:12px;opacity:0.9;">Loading layers...</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    time.sleep(0.2)
+
+    layers_json = json.dumps(layers).replace("</", "<\\/")
 
     table_html = r"""
 <!DOCTYPE html>
@@ -845,6 +850,39 @@ html, body {
 .gallery-table-wrap {
     width: 100%; overflow-x: auto; border-radius: 10px;
     border: 1px solid var(--border-color); background: transparent !important;
+    position: relative; min-height: 220px;
+}
+.grid-spinner-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: flex-start;
+    align-items: center;
+    padding-top: 110px;
+    background: #14181f;
+    color: #ffffff;
+    z-index: 10;
+    border-radius: 10px;
+}
+.grid-spinner-overlay.is-hidden {
+    display: none;
+}
+.grid-spinner-ring {
+    width: 34px;
+    height: 34px;
+    border: 3px solid rgba(255, 255, 255, 0.24);
+    border-top-color: #3185F5;
+    border-radius: 50%;
+    animation: grid-spin 0.8s linear infinite;
+}
+.grid-spinner-text {
+    font-size: 12px;
+    opacity: 0.9;
+}
+@keyframes grid-spin {
+    to { transform: rotate(360deg); }
 }
 .gallery-grid-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .gallery-grid-table td {
@@ -868,10 +906,55 @@ __THEME_SYNC__
 __MODAL_HELPER__
 <body>
 <div class="gallery-table-wrap">
+    <div class="grid-spinner-overlay" id="gridSpinner">
+        <div class="grid-spinner-ring"></div>
+        <div class="grid-spinner-text">Loading layers...</div>
+    </div>
     <table class="gallery-grid-table" id="galleryTable"></table>
 </div>
 <script>
 const layers = __LAYERS__;
+let lastColumnCount = null;
+let gridImagesLoaded = false;
+let pendingImages = 0;
+let parentGridSpinnerHidden = false;
+let gridFallbackTimer = null;
+
+function hideParentGridSpinner() {
+    if (parentGridSpinnerHidden) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+        try {
+            const el = window.parent.document.getElementById("layersGridSpinner");
+            if (el) {
+                el.style.visibility = "hidden";
+                parentGridSpinnerHidden = true;
+                clearInterval(timer);
+                return;
+            }
+        } catch (e) {
+            clearInterval(timer);
+            return;
+        }
+        tries += 1;
+        if (tries > 50) clearInterval(timer);
+    }, 100);
+}
+
+function finishGridLoading() {
+    if (gridImagesLoaded) return;
+    gridImagesLoaded = true;
+    clearTimeout(gridFallbackTimer);
+    const spinner = document.getElementById("gridSpinner");
+    if (spinner) spinner.classList.add("is-hidden");
+    hideParentGridSpinner();
+}
+
+function onGridImageSettled() {
+    pendingImages -= 1;
+    if (pendingImages <= 0) finishGridLoading();
+}
+
 function getColumnCount() {
     const w = window.innerWidth;
     if (w <= 550) return 2;
@@ -880,8 +963,16 @@ function getColumnCount() {
 }
 function renderGalleryGridTable() {
     const table = document.getElementById("galleryTable");
-    table.innerHTML = "";
     const cols = getColumnCount();
+    if (cols === lastColumnCount && table.children.length > 0) return;
+    lastColumnCount = cols;
+    table.innerHTML = "";
+
+    if (!gridImagesLoaded) {
+        pendingImages = layers.length;
+        if (pendingImages === 0) finishGridLoading();
+    }
+
     const totalRows = Math.ceil(layers.length / cols);
     for (let r = 0; r < totalRows; r++) {
         const tr = document.createElement("tr");
@@ -900,8 +991,12 @@ function renderGalleryGridTable() {
             const frame = document.createElement("div");
             frame.className = "cell-frame";
             const img = document.createElement("img");
-            img.src = layer.image;
             img.alt = layer.name;
+            if (!gridImagesLoaded) {
+                img.onload = onGridImageSettled;
+                img.onerror = onGridImageSettled;
+            }
+            img.src = layer.image;
             frame.appendChild(img);
 
             const meta = document.createElement("div");
@@ -923,6 +1018,7 @@ function renderGalleryGridTable() {
     }
 }
 window.addEventListener("resize", renderGalleryGridTable);
+gridFallbackTimer = setTimeout(finishGridLoading, 12000);
 renderGalleryGridTable();
 </script>
 </body>
@@ -936,7 +1032,8 @@ renderGalleryGridTable();
         .replace("__ASPECT_RATIO__", str(aspect_ratio))
     )
 
-    st.iframe(table_html, height=iframe_height, width="stretch", tab_index=0)
+    with st.container(key="layers_grid_frame"):
+        st.iframe(table_html, height=iframe_height, width="stretch", tab_index=0)
 
 def main():
     inject_parent_modal_listener()
@@ -946,7 +1043,7 @@ def main():
     if "input_source_mode" not in st.session_state:
         st.session_state["input_source_mode"] = "upload"
 
-    st.markdown('<div class="main-title">🖼️ Layered Representations from a Single Image</div>', unsafe_allow_html=True)
+    st.markdown('<div class="main-title">🖼 Layered Representations from a Single Image</div>', unsafe_allow_html=True)
     st.markdown('<div class="subtitle">Transform a single RGB image into semantically grouped RGBA layers with depth ordering and reconstruction.</div>', unsafe_allow_html=True)
 
     st.markdown("### Choose an image")
@@ -1078,13 +1175,12 @@ def main():
                 zip_path = zip_files[0]
                 with open(zip_path, "rb") as file:
                     st.download_button(
-                        "⬇️ Download all generated layers",
+                        "⬇ Download all generated layers",
                         data=file.read(),
                         file_name=zip_path.name,
                         mime="application/zip",
                         use_container_width=True
                     )
-
 
 if __name__ == "__main__":
     main()
