@@ -520,12 +520,41 @@ html, body {
 .layer-depth { margin-top: 4px; font-size: 13px; color: var(--text-color) !important; opacity: 0.78; }
 .slider-area { width: 100%; padding: 12px 4px 0; }
 input[type=range] {
-    appearance: none; -webkit-appearance: none; width: 100%; height: 12px;
-    border-radius: 10px; background: #777; outline: none; cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    height: 20px;
+    border-radius: 12px;
+    background: #777;
+    outline: none;
+    cursor: pointer;
 }
+
 input[type=range]::-webkit-slider-thumb {
-    appearance: none; -webkit-appearance: none; width: 25px; height: 25px;
-    border-radius: 50%; background: #3185F5; border: 3px solid white; cursor: grab;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 32px;
+    height: 32px;
+    margin-top: -6px; /* (32px thumb - 20px track) / 2 */
+    border-radius: 50%;
+    background: #3185F5;
+    border: 3px solid white;
+    cursor: grab;
+}
+
+input[type=range]::-moz-range-track {
+    height: 20px;
+    border-radius: 12px;
+    background: #777;
+}
+
+input[type=range]::-moz-range-thumb {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #3185F5;
+    border: 3px solid white;
+    cursor: grab;
 }
 .slider-labels { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.75; margin-top: 7px; }
 .counter { font-size: 12px; opacity: 0.75; margin-top: 5px; }
