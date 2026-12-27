@@ -8,6 +8,7 @@ import json
 import math
 import re
 import sys
+import time
 import base64
 
 from pipeline.main_pipeline import MainPipeline
@@ -478,16 +479,38 @@ function openLayerZoomModal(imageSrc, titleText) {
 # --------------------------------------------------
 # SLIDER VIEWER (SAME ROW AS ORIGINAL IMAGE)
 # --------------------------------------------------
-
 def display_layer_slider(layers, aspect_ratio):
     if not layers:
         st.warning("No generated layers are available.")
         return
 
-    layers_json = json.dumps(layers).replace("</", "<\\/")
     viewer_width = 520
     viewer_height = viewer_width / aspect_ratio
     iframe_height = int(viewer_height + 190)
+
+    with st.container(key="layer_slider_spinner_wrap"):
+        st.markdown(
+            "<style>"
+            "@keyframes layer-slider-spin{to{transform:rotate(360deg);}}"
+            "@keyframes layer-slider-spinner-fallback{to{opacity:0;visibility:hidden;}}"
+            ".st-key-layer_slider_spinner_wrap{position:relative;z-index:10;pointer-events:none;}"
+            f".st-key-layer_slider_frame{{margin-top:-{iframe_height + 16}px;position:relative;z-index:1;}}"
+            "</style>"
+            f'<div id="layerSliderSpinner" style="width:100%;max-width:520px;height:{iframe_height}px;'
+            "display:flex;flex-direction:column;gap:10px;justify-content:center;align-items:center;"
+            "background:#14181f;color:#ffffff;border-radius:10px;box-sizing:border-box;"
+            "padding-bottom:190px;pointer-events:none;font-family:Arial,sans-serif;"
+            'animation:layer-slider-spinner-fallback 0.3s ease 12s forwards;">'
+            '<div style="width:34px;height:34px;border:3px solid rgba(255,255,255,0.24);'
+            "border-top-color:#3185F5;border-radius:50%;"
+            'animation:layer-slider-spin 0.8s linear infinite;"></div>'
+            '<div style="font-size:12px;opacity:0.9;">Loading layers...</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    time.sleep(0.2)
+
+    layers_json = json.dumps(layers).replace("</", "<\\/")
 
     slider_html = r"""
 <!DOCTYPE html>
@@ -514,6 +537,36 @@ html, body {
     overflow: hidden; border-radius: 10px;
     border: 1px solid var(--border-color);
     background: var(--cell-bg) !important; cursor: zoom-in;
+    position: relative;
+}
+.spinner-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: center;
+    align-items: center;
+    background: #14181f;
+    z-index: 10;
+}
+.spinner-overlay.is-hidden {
+    display: none;
+}
+.spinner-ring {
+    width: 34px;
+    height: 34px;
+    border: 3px solid var(--border-color);
+    border-top-color: #3185F5;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+.spinner-text {
+    font-size: 12px;
+    opacity: 0.9;
+}
+@keyframes spin {
+    to { transform: rotate(360deg); }
 }
 #layerImage { display: block; width: 100%; height: 100%; object-fit: contain; background: transparent !important; }
 .layer-title { margin-top: 9px; font-size: 16px; font-weight: 650; color: var(--text-color) !important; }
@@ -529,25 +582,22 @@ input[type=range] {
     outline: none;
     cursor: pointer;
 }
-
 input[type=range]::-webkit-slider-thumb {
     appearance: none;
     -webkit-appearance: none;
     width: 32px;
     height: 32px;
-    margin-top: -6px; /* (32px thumb - 20px track) / 2 */
+    margin-top: -6px;
     border-radius: 50%;
     background: #3185F5;
     border: 3px solid white;
     cursor: grab;
 }
-
 input[type=range]::-moz-range-track {
     height: 20px;
     border-radius: 12px;
     background: #777;
 }
-
 input[type=range]::-moz-range-thumb {
     width: 32px;
     height: 32px;
@@ -565,40 +615,111 @@ __MODAL_HELPER__
 <body>
 <div class="viewer">
     <div class="image-container" id="sliderImageBox">
+        <div class="spinner-overlay" id="sliderSpinner">
+            <div class="spinner-ring"></div>
+            <div class="spinner-text">Loading layers...</div>
+        </div>
         <img id="layerImage" src="" alt="Selected RGBA layer">
     </div>
     <div class="layer-title" id="layerName"></div>
     <div class="layer-depth" id="layerDepth"></div>
     <div class="slider-area">
-        <input type="range" id="layerSlider" min="0" max="0" value="0" step="1">
+        <input type="range" id="layerSlider" min="0" max="0" value="0" step="1" disabled>
         <div class="slider-labels"><span>First layer</span><span>Last layer</span></div>
         <div class="counter" id="layerCounter"></div>
     </div>
 </div>
+<script id="layersData" type="application/json">__LAYERS__</script>
 <script>
-const layers = __LAYERS__;
+let layers = [];
 const slider = document.getElementById("layerSlider");
 const image = document.getElementById("layerImage");
+const spinner = document.getElementById("sliderSpinner");
 let currentIndex = 0;
+let fallbackTimer = null;
+let parentSpinnerHidden = false;
 
-function updateLayer(index) {
+function hideParentSpinner() {
+    if (parentSpinnerHidden) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+        try {
+            const el = window.parent.document.getElementById("layerSliderSpinner");
+            if (el) {
+                el.style.visibility = "hidden";
+                parentSpinnerHidden = true;
+                clearInterval(timer);
+                return;
+            }
+        } catch (e) {
+            clearInterval(timer);
+            return;
+        }
+        tries += 1;
+        if (tries > 50) clearInterval(timer);
+    }, 100);
+}
+
+function setLoading(loading) {
+    if (!spinner) return;
+    spinner.classList.toggle("is-hidden", !loading);
+}
+
+function renderLayer(index) {
     currentIndex = index;
     const layer = layers[index];
-    image.src = layer.image;
     document.getElementById("layerName").textContent = layer.index + ". " + layer.name;
     document.getElementById("layerDepth").textContent = "Estimated depth: " + layer.depth;
     document.getElementById("layerCounter").textContent = "Layer " + (index + 1) + " of " + layers.length;
     slider.value = index;
+
+    setLoading(true);
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(() => setLoading(false), 3000);
+
+    image.onload = () => {
+        clearTimeout(fallbackTimer);
+        setLoading(false);
+        hideParentSpinner();
+    };
+    image.onerror = () => {
+        clearTimeout(fallbackTimer);
+        setLoading(false);
+        hideParentSpinner();
+    };
+
+    image.src = layer.image;
+    if (typeof image.decode === "function") {
+        image.decode().then(() => {
+            clearTimeout(fallbackTimer);
+            setLoading(false);
+            hideParentSpinner();
+        }).catch(() => {});
+    }
 }
 
 document.getElementById("sliderImageBox").addEventListener("click", function() {
+    if (!layers.length) return;
     const layer = layers[currentIndex];
     openLayerZoomModal(layer.image, layer.index + ". " + layer.name);
 });
 
-slider.max = layers.length - 1;
-slider.addEventListener("input", function() { updateLayer(Number(this.value)); });
-updateLayer(0);
+slider.addEventListener("input", function() {
+    renderLayer(Number(this.value));
+});
+
+function initLayers() {
+    layers = JSON.parse(document.getElementById("layersData").textContent);
+    slider.max = Math.max(0, layers.length - 1);
+    slider.disabled = false;
+    renderLayer(0);
+}
+
+requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+        setTimeout(initLayers, 30);
+    });
+});
 </script>
 </body>
 </html>
@@ -611,11 +732,82 @@ updateLayer(0);
         .replace("__ASPECT_RATIO__", str(aspect_ratio))
     )
 
-    st.iframe(slider_html, height=iframe_height, width="stretch", tab_index=0)
+    with st.container(key="layer_slider_frame"):
+        st.iframe(slider_html, height=iframe_height, width="stretch", tab_index=0)
+
+def inject_parent_modal_listener():
+    bridge_html = r"""
+<script>
+(function() {
+    const parentDoc = window.parent.document;
+    const parentWin = window.parent;
+
+    function ensureModal() {
+        let modal = parentDoc.getElementById("layerZoomModal");
+        if (modal) return modal;
+
+        modal = parentDoc.createElement("div");
+        modal.id = "layerZoomModal";
+        modal.style.cssText = [
+            "display:none", "position:fixed", "inset:0", "z-index:999999",
+            "background:rgba(0,0,0,0.94)", "flex-direction:column",
+            "justify-content:center", "align-items:center", "padding:24px", "cursor:zoom-out"
+        ].join(";");
+
+        const closeBtn = parentDoc.createElement("span");
+        closeBtn.innerHTML = "&times;";
+        closeBtn.style.cssText = "position:absolute;top:16px;right:28px;color:#fff;font-size:38px;line-height:1;cursor:pointer;";
+        closeBtn.addEventListener("click", function(e) { e.stopPropagation(); modal.style.display = "none"; });
+
+        const title = parentDoc.createElement("div");
+        title.id = "layerZoomModalTitle";
+        title.style.cssText = "color:#fff;font-size:16px;font-weight:600;margin-bottom:12px;cursor:default;";
+        title.addEventListener("click", function(e) { e.stopPropagation(); });
+
+        const img = parentDoc.createElement("img");
+        img.id = "layerZoomModalImg";
+        img.style.cssText = "max-width:92vw;max-height:82vh;object-fit:contain;cursor:default;";
+        img.addEventListener("click", function(e) { e.stopPropagation(); });
+
+        modal.appendChild(closeBtn);
+        modal.appendChild(title);
+        modal.appendChild(img);
+
+        modal.addEventListener("click", function(e) {
+            if (e.target === modal) modal.style.display = "none";
+        });
+
+        parentDoc.body.appendChild(modal);
+        parentDoc.addEventListener("keydown", function(e) {
+            if (e.key === "Escape") modal.style.display = "none";
+        });
+
+        return modal;
+    }
+
+    parentWin.__openLayerZoomModal = function(imageSrc, titleText) {
+        const modal = ensureModal();
+        parentDoc.getElementById("layerZoomModalTitle").textContent = titleText || "";
+        parentDoc.getElementById("layerZoomModalImg").src = imageSrc || "";
+        modal.style.display = "flex";
+    };
+
+    if (!parentWin.__layerModalMessageBound) {
+        parentWin.__layerModalMessageBound = true;
+        parentWin.addEventListener("message", function(event) {
+            const data = event.data;
+            if (!data || data.type !== "LAYER_MODAL_OPEN") return;
+            parentWin.__openLayerZoomModal(data.image, data.title);
+        });
+    }
+})();
+</script>
+"""
+    st.iframe(bridge_html, height=1, width="stretch", tab_index=0)
 
 
 # --------------------------------------------------
-# FULL-WIDTH BORDERED GRID TABLE
+# MAIN APPLICATION
 # --------------------------------------------------
 
 def display_layers_grid_table(layers, aspect_ratio):
@@ -746,86 +938,6 @@ renderGalleryGridTable();
 
     st.iframe(table_html, height=iframe_height, width="stretch", tab_index=0)
 
-
-# --------------------------------------------------
-# PARENT MODAL LISTENER FOR IFRAME ZOOM
-# --------------------------------------------------
-
-def inject_parent_modal_listener():
-    bridge_html = r"""
-<script>
-(function() {
-    const parentDoc = window.parent.document;
-    const parentWin = window.parent;
-
-    function ensureModal() {
-        let modal = parentDoc.getElementById("layerZoomModal");
-        if (modal) return modal;
-
-        modal = parentDoc.createElement("div");
-        modal.id = "layerZoomModal";
-        modal.style.cssText = [
-            "display:none", "position:fixed", "inset:0", "z-index:999999",
-            "background:rgba(0,0,0,0.94)", "flex-direction:column",
-            "justify-content:center", "align-items:center", "padding:24px", "cursor:zoom-out"
-        ].join(";");
-
-        const closeBtn = parentDoc.createElement("span");
-        closeBtn.innerHTML = "&times;";
-        closeBtn.style.cssText = "position:absolute;top:16px;right:28px;color:#fff;font-size:38px;line-height:1;cursor:pointer;";
-        closeBtn.addEventListener("click", function(e) { e.stopPropagation(); modal.style.display = "none"; });
-
-        const title = parentDoc.createElement("div");
-        title.id = "layerZoomModalTitle";
-        title.style.cssText = "color:#fff;font-size:16px;font-weight:600;margin-bottom:12px;cursor:default;";
-        title.addEventListener("click", function(e) { e.stopPropagation(); });
-
-        const img = parentDoc.createElement("img");
-        img.id = "layerZoomModalImg";
-        img.style.cssText = "max-width:92vw;max-height:82vh;object-fit:contain;cursor:default;";
-        img.addEventListener("click", function(e) { e.stopPropagation(); });
-
-        modal.appendChild(closeBtn);
-        modal.appendChild(title);
-        modal.appendChild(img);
-
-        modal.addEventListener("click", function(e) {
-            if (e.target === modal) modal.style.display = "none";
-        });
-
-        parentDoc.body.appendChild(modal);
-        parentDoc.addEventListener("keydown", function(e) {
-            if (e.key === "Escape") modal.style.display = "none";
-        });
-
-        return modal;
-    }
-
-    parentWin.__openLayerZoomModal = function(imageSrc, titleText) {
-        const modal = ensureModal();
-        parentDoc.getElementById("layerZoomModalTitle").textContent = titleText || "";
-        parentDoc.getElementById("layerZoomModalImg").src = imageSrc || "";
-        modal.style.display = "flex";
-    };
-
-    if (!parentWin.__layerModalMessageBound) {
-        parentWin.__layerModalMessageBound = true;
-        parentWin.addEventListener("message", function(event) {
-            const data = event.data;
-            if (!data || data.type !== "LAYER_MODAL_OPEN") return;
-            parentWin.__openLayerZoomModal(data.image, data.title);
-        });
-    }
-})();
-</script>
-"""
-    st.iframe(bridge_html, height=1, width="stretch", tab_index=0)
-
-
-# --------------------------------------------------
-# MAIN APPLICATION
-# --------------------------------------------------
-
 def main():
     inject_parent_modal_listener()
 
@@ -852,6 +964,7 @@ def main():
             st.session_state["input_source_mode"] = "upload"
             st.session_state.pop("selected_example", None)
             st.success("Image uploaded successfully")
+            
 
     with example_col:
         st.markdown("#### Or select an example")
@@ -908,6 +1021,8 @@ def main():
                     st.session_state["pipeline_log"] = log_text
 
                 st.success("Pipeline completed successfully!")
+                st.session_state["scroll_to_results"] = True
+                
             except Exception as error:
                 st.error(f"Pipeline failed: {error}")
                 st.exception(error)
@@ -924,6 +1039,22 @@ def main():
 
         if input_path.exists():
             st.divider()
+            st.markdown('<div id="processing-results-anchor"></div>', unsafe_allow_html=True)
+            
+
+            if st.session_state.pop("scroll_to_results", False):
+                scroll_script = r"""
+                <script>
+                (function() {
+                    const parentDoc = window.parent.document;
+                    const target = parentDoc.getElementById("processing-results-anchor");
+                    if (target) {
+                        target.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }
+                })();
+                </script>
+                """
+                st.iframe(scroll_script, height=1, width="stretch", tab_index=0)
             st.markdown("## Processing Results")
 
             metadata = get_layer_metadata(output_dir, log_text=log_text)
