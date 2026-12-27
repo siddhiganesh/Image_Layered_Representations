@@ -1,4 +1,3 @@
-
 import streamlit as st
 
 from pathlib import Path
@@ -268,20 +267,14 @@ def get_image_aspect_ratio(image_path):
 
 
 # --------------------------------------------------
-# SINGLE LAYER VIEWER AND FULL-WIDTH GALLERY
+# HELPER: BUILD LAYER PAYLOADS
 # --------------------------------------------------
 
-def display_layer_interface(layer_files, metadata, original_path):
-
-    if not layer_files:
-        st.warning("No generated layers are available.")
-        return
-
-    aspect_ratio = get_image_aspect_ratio(original_path)
+def build_layers_payload(layer_files, metadata):
 
     layers = []
 
-    for layer_path in layer_files:
+    for index, layer_path in enumerate(layer_files, start=1):
 
         name, depth = get_layer_info(layer_path, metadata)
 
@@ -292,112 +285,129 @@ def display_layer_interface(layer_files, metadata, original_path):
         )
 
         layers.append({
+            "index": index,
             "name": name,
             "depth": depth_text,
             "image": image_to_base64(layer_path)
         })
 
-    layers_json = json.dumps(layers).replace("</", "<\\/")
+    return layers
 
-    # --------------------------------------------------
-    # IFRAME HEIGHT CALCULATION
-    # --------------------------------------------------
 
-    viewer_width = 520
-    gallery_width = 1400
-    gallery_columns = 5
+# --------------------------------------------------
+# SHARED THEME SYNC SCRIPT
+# --------------------------------------------------
 
-    viewer_height = viewer_width / aspect_ratio
+THEME_SYNC_SCRIPT = r"""
+<script>
+function syncStreamlitTheme() {
+    try {
+        const parentDoc = window.parent.document;
+        const stApp = parentDoc.querySelector('.stApp') || parentDoc.body;
+        const bgColor = window.parent.getComputedStyle(stApp).backgroundColor;
 
-    thumbnail_width = (
-        gallery_width - (12 * (gallery_columns - 1))
-    ) / gallery_columns
+        const rgb = bgColor.match(/\d+/g);
+        if (rgb && rgb.length >= 3) {
+            const r = parseInt(rgb[0], 10);
+            const g = parseInt(rgb[1], 10);
+            const b = parseInt(rgb[2], 10);
 
-    thumbnail_height = thumbnail_width / aspect_ratio
+            const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+            const isLight = brightness > 128;
 
-    gallery_rows = (
-        len(layers) + gallery_columns - 1
-    ) // gallery_columns
-
-    iframe_height = int(
-        viewer_height
-        + 120
-        + gallery_rows * (thumbnail_height + 65)
-        + 140
-    )
-
-    # --------------------------------------------------
-    # HTML VIEWER
-    # --------------------------------------------------
-
-    viewer_html = r"""
-<!DOCTYPE html>
-<html>
-
-<head>
-
-<meta charset="UTF-8">
-
-<style>
-
-:root {
-    --text-color: #ffffff;
+            const root = document.documentElement;
+            root.style.setProperty('--text-color', isLight ? 'black' : 'white');
+            root.style.setProperty(
+                '--border-color',
+                isLight ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.24)'
+            );
+            root.style.setProperty(
+                '--cell-bg',
+                isLight ? 'rgba(0, 0, 0, 0.025)' : 'rgba(255, 255, 255, 0.03)'
+            );
+            root.style.setProperty(
+                '--hover-bg',
+                isLight ? 'rgba(49, 133, 245, 0.12)' : 'rgba(49, 133, 245, 0.16)'
+            );
+        }
+    } catch (e) {
+        const isLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+        const root = document.documentElement;
+        root.style.setProperty('--text-color', isLight ? 'black' : 'white');
+        root.style.setProperty(
+            '--border-color',
+            isLight ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.24)'
+        );
+    }
 }
 
-@media (prefers-color-scheme: light) {
-    :root {
-        --text-color: black;
+syncStreamlitTheme();
+
+try {
+    const observer = new MutationObserver(syncStreamlitTheme);
+    observer.observe(window.parent.document.body, {
+        attributes: true,
+        attributeFilter: ['class', 'style']
+    });
+    const stApp = window.parent.document.querySelector('.stApp');
+    if (stApp) {
+        observer.observe(stApp, {
+            attributes: true,
+            attributeFilter: ['class', 'style']
+        });
     }
+} catch (e) {}
+
+window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', syncStreamlitTheme);
+</script>
+"""
+
+
+# --------------------------------------------------
+# SLIDER VIEWER (SAME ROW AS ORIGINAL IMAGE)
+# --------------------------------------------------
+
+def display_layer_slider(layers, aspect_ratio):
+
+    if not layers:
+        st.warning("No generated layers are available.")
+        return
+
+    layers_json = json.dumps(layers).replace("</", "<\\/")
+
+    viewer_width = 520
+    viewer_height = viewer_width / aspect_ratio
+    iframe_height = int(viewer_height + 190)
+
+    slider_html = r"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+:root {
+    --text-color: #ffffff;
+    --border-color: rgba(255, 255, 255, 0.24);
+    --cell-bg: rgba(255, 255, 255, 0.03);
 }
 
 * {
     box-sizing: border-box;
 }
 
-/* -----------------------------------------------
-   TRANSPARENT PAGE AND TEXT
------------------------------------------------- */
-
-html,
-body {
+html, body {
     margin: 0;
     padding: 0;
     width: 100%;
     font-family: Arial, sans-serif;
     background: transparent !important;
-    background-color: transparent !important;
     color: var(--text-color) !important;
 }
-
-body,
-body *,
-.main-container,
-.main-container * {
-    color: var(--text-color) !important;
-}
-
-/* -----------------------------------------------
-   MAIN CONTAINER
------------------------------------------------- */
-
-.main-container {
-    width: 100%;
-    max-width: none;
-    margin: 0;
-    padding: 0;
-    background: transparent !important;
-    background-color: transparent !important;
-}
-
-/* -----------------------------------------------
-   MAIN IMAGE VIEWER
------------------------------------------------- */
 
 .viewer {
     width: 100%;
     max-width: 520px;
-    margin: auto;
-    background: transparent !important;
+    margin: 0;
 }
 
 .image-container {
@@ -408,8 +418,8 @@ body *,
     align-items: center;
     overflow: hidden;
     border-radius: 10px;
-    background: transparent !important;
-    background-color: transparent !important;
+    border: 1px solid var(--border-color);
+    background: var(--cell-bg) !important;
     cursor: zoom-in;
 }
 
@@ -419,12 +429,7 @@ body *,
     height: 100%;
     object-fit: contain;
     background: transparent !important;
-    cursor: zoom-in;
 }
-
-/* -----------------------------------------------
-   LAYER TITLE
------------------------------------------------- */
 
 .layer-title {
     margin-top: 9px;
@@ -437,17 +442,12 @@ body *,
     margin-top: 4px;
     font-size: 13px;
     color: var(--text-color) !important;
-    opacity: 0.7;
+    opacity: 0.78;
 }
-
-/* -----------------------------------------------
-   SLIDER
------------------------------------------------- */
 
 .slider-area {
     width: 100%;
     padding: 12px 4px 0;
-    background: transparent !important;
 }
 
 input[type=range] {
@@ -486,407 +486,380 @@ input[type=range]::-moz-range-thumb {
     justify-content: space-between;
     font-size: 11px;
     color: var(--text-color) !important;
-    opacity: 0.7;
+    opacity: 0.75;
     margin-top: 7px;
 }
 
 .counter {
     font-size: 12px;
     color: var(--text-color) !important;
-    opacity: 0.7;
+    opacity: 0.75;
     margin-top: 5px;
 }
+</style>
+</head>
+__THEME_SYNC__
+<body>
+<div class="viewer">
+    <div class="image-container" onclick="openParentModal()">
+        <img id="layerImage" src="" alt="Selected RGBA layer">
+    </div>
+    <div class="layer-title" id="layerName"></div>
+    <div class="layer-depth" id="layerDepth"></div>
+    <div class="slider-area">
+        <input type="range" id="layerSlider" min="0" max="0" value="0" step="1">
+        <div class="slider-labels">
+            <span>First layer</span>
+            <span>Last layer</span>
+        </div>
+        <div class="counter" id="layerCounter"></div>
+    </div>
+</div>
 
-/* -----------------------------------------------
-   FULL-WIDTH GALLERY
------------------------------------------------- */
+<script>
+const layers = __LAYERS__;
+const slider = document.getElementById("layerSlider");
+const image = document.getElementById("layerImage");
+let currentIndex = 0;
 
-.gallery-heading {
-    font-size: 17px;
-    font-weight: 650;
-    margin-top: 35px;
-    margin-bottom: 14px;
-    color: var(--text-color) !important;
-    background: transparent !important;
+function updateLayer(index) {
+    currentIndex = index;
+    const layer = layers[index];
+    image.src = layer.image;
+    document.getElementById("layerName").textContent = layer.index + ". " + layer.name;
+    document.getElementById("layerDepth").textContent = "Estimated depth: " + layer.depth;
+    document.getElementById("layerCounter").textContent = "Layer " + (index + 1) + " of " + layers.length;
+    slider.value = index;
 }
 
-.gallery {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 16px;
-    width: 100%;
-    max-width: none;
+function openParentModal() {
+    window.parent.postMessage({
+        type: "LAYER_MODAL_OPEN",
+        image: layers[currentIndex].image,
+        title: layers[currentIndex].index + ". " + layers[currentIndex].name
+    }, "*");
+}
+
+slider.max = layers.length - 1;
+slider.addEventListener("input", function() {
+    updateLayer(Number(this.value));
+});
+
+updateLayer(0);
+</script>
+</body>
+</html>
+"""
+
+    slider_html = (
+        slider_html
+        .replace("__THEME_SYNC__", THEME_SYNC_SCRIPT)
+        .replace("__LAYERS__", layers_json)
+        .replace("__ASPECT_RATIO__", str(aspect_ratio))
+    )
+
+    st.iframe(
+        slider_html,
+        height=iframe_height,
+        width="stretch",
+        tab_index=0,
+        alt="Interactive RGBA layer slider viewer"
+    )
+
+
+# --------------------------------------------------
+# FULL-WIDTH BORDERED GRID TABLE
+# --------------------------------------------------
+
+def display_layers_grid_table(layers, aspect_ratio):
+
+    if not layers:
+        st.warning("No generated layers are available.")
+        return
+
+    layers_json = json.dumps(layers).replace("</", "<\\/")
+
+    gallery_width = 1400
+    gallery_columns = 5
+    thumbnail_width = (gallery_width - (gallery_columns * 24)) / gallery_columns
+    thumbnail_height = thumbnail_width / aspect_ratio
+    gallery_rows = (len(layers) + gallery_columns - 1) // gallery_columns
+    iframe_height = int(gallery_rows * (thumbnail_height + 95) + 40)
+
+    table_html = r"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+:root {
+    --text-color: #ffffff;
+    --border-color: rgba(255, 255, 255, 0.24);
+    --cell-bg: rgba(255, 255, 255, 0.03);
+    --hover-bg: rgba(49, 133, 245, 0.16);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
     margin: 0;
     padding: 0;
+    width: 100%;
+    font-family: Arial, sans-serif;
+    background: transparent !important;
+    color: var(--text-color) !important;
+}
+
+.gallery-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
     background: transparent !important;
 }
 
-.card {
-    min-width: 0;
+.gallery-grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
     background: transparent !important;
 }
 
-.card img {
-    display: block;
+.gallery-grid-table td {
+    border: 1px solid var(--border-color);
+    padding: 10px;
+    vertical-align: top;
+    background: var(--cell-bg);
+    transition: background 0.15s ease;
+}
+
+.gallery-grid-table td:hover {
+    background: var(--hover-bg);
+}
+
+.gallery-grid-table td.empty-cell {
+    background: transparent;
+}
+
+.cell-frame {
     width: 100%;
     aspect-ratio: __ASPECT_RATIO__;
-    object-fit: contain;
-    border-radius: 7px;
-    background: transparent !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: transparent;
     cursor: zoom-in;
+}
+
+.cell-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: transparent;
+}
+
+.cell-meta {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
 }
 
 .card-name {
     font-size: 13px;
     font-weight: 650;
-    margin-top: 7px;
     overflow-wrap: anywhere;
     color: var(--text-color) !important;
-    background: transparent !important;
 }
 
 .card-depth {
     font-size: 11px;
-    margin-top: 4px;
+    margin-top: 3px;
     color: var(--text-color) !important;
-    opacity: 0.7;
-    background: transparent !important;
+    opacity: 0.78;
 }
-
-/* -----------------------------------------------
-   ENLARGED IMAGE MODAL
------------------------------------------------- */
-
-.modal {
-    display: none;
-    position: fixed;
-    z-index: 99999;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(0,0,0,0.95);
-    justify-content: center;
-    align-items: center;
-    cursor: zoom-out;
-}
-
-.modal img {
-    max-width: 95%;
-    max-height: 90%;
-    object-fit: contain;
-    cursor: default;
-}
-
-.close-modal {
-    position: absolute;
-    top: 15px;
-    right: 25px;
-    color: white !important;
-    font-size: 35px;
-    cursor: pointer;
-}
-
-/* -----------------------------------------------
-   RESPONSIVE GALLERY
------------------------------------------------- */
-
-@media (max-width: 900px) {
-
-    .gallery {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-}
-
-@media (max-width: 550px) {
-
-    .gallery {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-}
-
 </style>
-
 </head>
-<script>
-function syncStreamlitTheme() {
-    try {
-        // Access the parent Streamlit app's computed background color
-        const parentDoc = window.parent.document;
-        const stApp = parentDoc.querySelector('.stApp') || parentDoc.body;
-        const bgColor = window.parent.getComputedStyle(stApp).backgroundColor;
-
-        // Parse RGB values (e.g., "rgb(14, 17, 23)")
-        const rgb = bgColor.match(/\d+/g);
-        if (rgb && rgb.length >= 3) {
-            const r = parseInt(rgb[0], 10);
-            const g = parseInt(rgb[1], 10);
-            const b = parseInt(rgb[2], 10);
-
-            // Calculate perceived brightness (luminance)
-            const brightness = (r * 299 + g * 587 + b * 114) / 1000;
-
-            // If background is light (> 128), use black text; otherwise white
-            const textColor = brightness > 128 ? 'black' : 'white';
-            document.documentElement.style.setProperty('--text-color', textColor);
-        }
-    } catch (e) {
-        // Fallback to OS preference if cross-origin blocks parent access
-        const isLight = window.matchMedia('(prefers-color-scheme: light)').matches;
-        document.documentElement.style.setProperty('--text-color', isLight ? 'black' : 'white');
-    }
-}
-
-// Run immediately on load
-syncStreamlitTheme();
-
-// Re-run whenever the user toggles the theme inside Streamlit
-try {
-    const observer = new MutationObserver(syncStreamlitTheme);
-    observer.observe(window.parent.document.body, {
-        attributes: true,
-        attributeFilter: ['class', 'style']
-    });
-    const stApp = window.parent.document.querySelector('.stApp');
-    if (stApp) {
-        observer.observe(stApp, {
-            attributes: true,
-            attributeFilter: ['class', 'style']
-        });
-    }
-} catch (e) {}
-
-// Also listen for OS-level theme changes as a backup
-window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', syncStreamlitTheme);
-</script>
-
-
+__THEME_SYNC__
 <body>
-
-<div class="main-container">
-
-    <!-- MAIN VIEWER -->
-
-    <div class="viewer">
-
-        <div class="image-container" onclick="openModal(currentIndex)">
-
-            <img
-                id="layerImage"
-                src=""
-                alt="Selected RGBA layer"
-            >
-
-        </div>
-
-        <div class="layer-title" id="layerName"></div>
-
-        <div class="layer-depth" id="layerDepth"></div>
-
-        <div class="slider-area">
-
-            <input
-                type="range"
-                id="layerSlider"
-                min="0"
-                max="0"
-                value="0"
-                step="1"
-            >
-
-            <div class="slider-labels">
-                <span>First layer</span>
-                <span>Last layer</span>
-            </div>
-
-            <div class="counter" id="layerCounter"></div>
-
-        </div>
-
-    </div>
-
-    <!-- ALL LAYER THUMBNAILS -->
-
-    <div class="gallery-heading">
-        All Generated Layers
-    </div>
-
-    <div class="gallery" id="gallery"></div>
-
-</div>
-
-<!-- ENLARGED IMAGE -->
-
-<div class="modal" id="imageModal" onclick="closeModal()">
-
-    <span class="close-modal" onclick="closeModal()">&times;</span>
-
-    <img
-        id="modalImage"
-        src=""
-        alt="Enlarged RGBA layer"
-        onclick="event.stopPropagation()"
-    >
-
+<div class="gallery-table-wrap">
+    <table class="gallery-grid-table" id="galleryTable"></table>
 </div>
 
 <script>
-
 const layers = __LAYERS__;
 
-const slider = document.getElementById("layerSlider");
-const image = document.getElementById("layerImage");
-
-let currentIndex = 0;
-
-
-// UPDATE MAIN VIEWER
-
-function updateLayer(index) {
-
-    currentIndex = index;
-
-    const layer = layers[index];
-
-    image.src = layer.image;
-
-    document.getElementById("layerName").textContent =
-        layer.name;
-
-    document.getElementById("layerDepth").textContent =
-        "Estimated depth: " + layer.depth;
-
-    document.getElementById("layerCounter").textContent =
-        "Layer " + (index + 1) + " of " + layers.length;
-
-    slider.value = index;
-
+function getColumnCount() {
+    const w = window.innerWidth;
+    if (w <= 550) return 2;
+    if (w <= 900) return 3;
+    return 5;
 }
 
+function renderGalleryGridTable() {
+    const table = document.getElementById("galleryTable");
+    table.innerHTML = "";
 
-// SLIDER
+    const cols = getColumnCount();
+    const totalRows = Math.ceil(layers.length / cols);
 
-slider.max = layers.length - 1;
+    for (let r = 0; r < totalRows; r++) {
+        const tr = document.createElement("tr");
 
-slider.addEventListener("input", function() {
+        for (let c = 0; c < cols; c++) {
+            const index = r * cols + c;
+            const td = document.createElement("td");
 
-    updateLayer(Number(this.value));
+            if (index >= layers.length) {
+                td.className = "empty-cell";
+                tr.appendChild(td);
+                continue;
+            }
 
-});
+            const layer = layers[index];
 
+            const frame = document.createElement("div");
+            frame.className = "cell-frame";
+            frame.onclick = function() {
+                window.parent.postMessage({
+                    type: "LAYER_MODAL_OPEN",
+                    image: layer.image,
+                    title: layer.index + ". " + layer.name
+                }, "*");
+            };
 
-// BUILD THUMBNAIL GALLERY
+            const img = document.createElement("img");
+            img.src = layer.image;
+            img.alt = layer.name;
+            frame.appendChild(img);
 
-const gallery = document.getElementById("gallery");
+            const meta = document.createElement("div");
+            meta.className = "cell-meta";
 
-layers.forEach(function(layer, index) {
+            const title = document.createElement("div");
+            title.className = "card-name";
+            title.textContent = layer.index + ". " + layer.name;
 
-    const card = document.createElement("div");
+            const depth = document.createElement("div");
+            depth.className = "card-depth";
+            depth.textContent = "Depth: " + layer.depth;
 
-    card.className = "card";
+            meta.appendChild(title);
+            meta.appendChild(depth);
 
-    const img = document.createElement("img");
+            td.appendChild(frame);
+            td.appendChild(meta);
+            tr.appendChild(td);
+        }
 
-    img.src = layer.image;
-    img.alt = layer.name;
-
-    img.onclick = function() {
-
-        openModal(index);
-
-    };
-
-    const title = document.createElement("div");
-
-    title.className = "card-name";
-    title.textContent = layer.name;
-
-    const depth = document.createElement("div");
-
-    depth.className = "card-depth";
-    depth.textContent = "Depth: " + layer.depth;
-
-    card.appendChild(img);
-    card.appendChild(title);
-    card.appendChild(depth);
-
-    gallery.appendChild(card);
-
-});
-
-
-// OPEN ENLARGED IMAGE
-
-function openModal(index) {
-
-    document.getElementById("modalImage").src =
-        layers[index].image;
-
-    document.getElementById("imageModal").style.display =
-        "flex";
-
-}
-
-
-// CLOSE ENLARGED IMAGE
-
-function closeModal() {
-
-    document.getElementById("imageModal").style.display =
-        "none";
-
-}
-
-
-// CLOSE WITH ESCAPE
-
-document.addEventListener("keydown", function(event) {
-
-    if (event.key === "Escape") {
-
-        closeModal();
-
+        table.appendChild(tr);
     }
+}
 
-});
-
-
-// INITIALLY DISPLAY FIRST LAYER
-
-updateLayer(0);
-
+window.addEventListener("resize", renderGalleryGridTable);
+renderGalleryGridTable();
 </script>
-
 </body>
 </html>
 """
 
-    # --------------------------------------------------
-    # INSERT DYNAMIC DATA
-    # --------------------------------------------------
-
-    viewer_html = viewer_html.replace(
-        "__LAYERS__",
-        layers_json
+    table_html = (
+        table_html
+        .replace("__THEME_SYNC__", THEME_SYNC_SCRIPT)
+        .replace("__LAYERS__", layers_json)
+        .replace("__ASPECT_RATIO__", str(aspect_ratio))
     )
-
-    viewer_html = viewer_html.replace(
-        "__ASPECT_RATIO__",
-        str(aspect_ratio)
-    )
-
-    # --------------------------------------------------
-    # DISPLAY SINGLE IFRAME
-    # --------------------------------------------------
 
     st.iframe(
-        viewer_html,
+        table_html,
         height=iframe_height,
         width="stretch",
         tab_index=0,
-        alt="Interactive RGBA layer viewer and full-width gallery"
+        alt="Bordered grid table of all generated RGBA layers"
     )
+
+
+# --------------------------------------------------
+# PARENT MODAL LISTENER FOR IFRAME ZOOM
+# --------------------------------------------------
+
+def inject_parent_modal_listener():
+
+    st.markdown("""
+<script>
+(function() {
+    const parentDoc = window.parent.document;
+    const parentWin = window.parent;
+
+    if (parentWin.__layerModalListenerAttached) return;
+    parentWin.__layerModalListenerAttached = true;
+
+    parentWin.addEventListener("message", function(event) {
+        const data = event.data;
+        if (!data || data.type !== "LAYER_MODAL_OPEN") return;
+
+        let modal = parentDoc.getElementById("layerZoomModal");
+        if (!modal) {
+            modal = parentDoc.createElement("div");
+            modal.id = "layerZoomModal";
+            modal.style.cssText = [
+                "display:none",
+                "position:fixed",
+                "inset:0",
+                "z-index:999999",
+                "background:rgba(0,0,0,0.94)",
+                "flex-direction:column",
+                "justify-content:center",
+                "align-items:center",
+                "padding:24px",
+                "cursor:zoom-out"
+            ].join(";");
+
+            const closeBtn = parentDoc.createElement("span");
+            closeBtn.innerHTML = "&times;";
+            closeBtn.style.cssText = [
+                "position:absolute",
+                "top:16px",
+                "right:28px",
+                "color:#fff",
+                "font-size:38px",
+                "line-height:1",
+                "cursor:pointer"
+            ].join(";");
+            closeBtn.onclick = function() { modal.style.display = "none"; };
+
+            const title = parentDoc.createElement("div");
+            title.id = "layerZoomModalTitle";
+            title.style.cssText = "color:#fff;font-size:16px;font-weight:600;margin-bottom:12px;";
+
+            const img = parentDoc.createElement("img");
+            img.id = "layerZoomModalImg";
+            img.style.cssText = "max-width:92vw;max-height:82vh;object-fit:contain;cursor:default;";
+            img.onclick = function(e) { e.stopPropagation(); };
+
+            modal.appendChild(closeBtn);
+            modal.appendChild(title);
+            modal.appendChild(img);
+            modal.onclick = function() { modal.style.display = "none"; };
+            parentDoc.body.appendChild(modal);
+
+            parentDoc.addEventListener("keydown", function(e) {
+                if (e.key === "Escape") modal.style.display = "none";
+            });
+        }
+
+        parentDoc.getElementById("layerZoomModalTitle").textContent = data.title || "";
+        parentDoc.getElementById("layerZoomModalImg").src = data.image || "";
+        modal.style.display = "flex";
+    });
+})();
+</script>
+""", unsafe_allow_html=True)
 
 
 # --------------------------------------------------
@@ -894,6 +867,14 @@ updateLayer(0);
 # --------------------------------------------------
 
 def main():
+
+    inject_parent_modal_listener()
+
+    if "uploader_key" not in st.session_state:
+        st.session_state["uploader_key"] = 0
+
+    if "input_source_mode" not in st.session_state:
+        st.session_state["input_source_mode"] = "upload"
 
     # --------------------------------------------------
     # HEADER
@@ -927,10 +908,13 @@ def main():
         uploaded_file = st.file_uploader(
             "Choose an image",
             type=["jpg", "jpeg", "png", "webp"],
+            key=f"uploaded_image_{st.session_state['uploader_key']}",
             label_visibility="collapsed"
         )
 
         if uploaded_file is not None:
+            st.session_state["input_source_mode"] = "upload"
+            st.session_state.pop("selected_example", None)
             st.success("Image uploaded successfully")
 
     with example_col:
@@ -962,9 +946,11 @@ def main():
                         use_container_width=True
                     ):
 
+                        st.session_state["input_source_mode"] = "example"
                         st.session_state["selected_example"] = str(
                             example_path
                         )
+                        st.session_state["uploader_key"] += 1
 
                         st.session_state.pop("processed_input", None)
                         st.session_state.pop("processed_output", None)
@@ -984,7 +970,10 @@ def main():
 
     input_path = None
 
-    if uploaded_file is not None:
+    if (
+        st.session_state.get("input_source_mode") == "upload"
+        and uploaded_file is not None
+    ):
 
         safe_name = Path(uploaded_file.name).name
 
@@ -993,9 +982,10 @@ def main():
         with open(input_path, "wb") as file:
             file.write(uploaded_file.getbuffer())
 
-        st.session_state.pop("selected_example", None)
-
-    elif "selected_example" in st.session_state:
+    elif (
+        st.session_state.get("input_source_mode") == "example"
+        and "selected_example" in st.session_state
+    ):
 
         input_path = Path(
             st.session_state["selected_example"]
@@ -1092,26 +1082,26 @@ def main():
 
             st.markdown("## Processing Results")
 
-            # ORIGINAL IMAGE
-
-            st.markdown("### Original Image")
-
-            st.image(
-                input_path,
-                width=350
-            )
-
-            # FULL-WIDTH GENERATED LAYERS
-
-            st.markdown("### Generated RGBA Layers")
-
             metadata = get_layer_metadata(output_dir)
+            layers = build_layers_payload(layer_files, metadata)
+            aspect_ratio = get_image_aspect_ratio(input_path)
 
-            display_layer_interface(
-                layer_files,
-                metadata,
-                input_path
-            )
+            # ROW 1: ORIGINAL IMAGE + INTERACTIVE LAYER SLIDER
+
+            orig_col, slider_col = st.columns([1, 1.35], gap="large")
+
+            with orig_col:
+                st.markdown("### Original Image")
+                st.image(input_path, width="stretch")
+
+            with slider_col:
+                st.markdown("### Interactive Layer Slider")
+                display_layer_slider(layers, aspect_ratio)
+
+            # ROW 2: FULL-WIDTH BORDERED GRID TABLE
+
+            st.markdown("### All Generated Layers")
+            display_layers_grid_table(layers, aspect_ratio)
 
             # --------------------------------------------------
             # DOWNLOAD OUTPUT
